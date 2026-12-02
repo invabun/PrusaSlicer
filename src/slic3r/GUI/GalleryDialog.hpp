@@ -1,3 +1,7 @@
+///|/ Copyright (c) Prusa Research 2021 - 2022 Oleksandra Iushchenko @YuSanka, Lukáš Matěna @lukasmatena
+///|/
+///|/ PrusaSlicer is released under the terms of the AGPLv3 or higher
+///|/
 #ifndef slic3r_GalleryDialog_hpp_
 #define slic3r_GalleryDialog_hpp_
 
@@ -20,6 +24,7 @@ class GalleryDialog : public DPIDialog
 {
     wxListCtrl*     m_list_ctrl  { nullptr };
     wxImageList*    m_image_list { nullptr };
+    wxButton*       m_ok_btn     { nullptr };
 
     struct Item {
         std::string name;
@@ -48,11 +53,12 @@ class GalleryDialog : public DPIDialog
     void update();
 
 public:
-    GalleryDialog(wxWindow* parent, bool modify_gallery = false);
+    GalleryDialog(wxWindow* parent);
     ~GalleryDialog();
 
+    int show(bool show_from_menu = false);
     void get_input_files(wxArrayString& input_files);
-    bool load_files(const wxArrayString& input_files);
+    bool add_files_to_custom_dir(const wxArrayString& input_files);
 
 protected:
     void on_dpi_changed(const wxRect& suggested_rect) override;

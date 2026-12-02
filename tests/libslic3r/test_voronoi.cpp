@@ -1,28 +1,29 @@
-#include <catch2/catch.hpp>
-#include <test_utils.hpp>
+#include <catch2/catch_test_macros.hpp>
 
 #include <libslic3r/Polygon.hpp>
 #include <libslic3r/Polyline.hpp>
 #include <libslic3r/EdgeGrid.hpp>
-#include <libslic3r/Geometry.hpp>
-
-#include <libslic3r/Geometry/VoronoiOffset.hpp>
-#include <libslic3r/Geometry/VoronoiVisualUtils.hpp>
+#include <Slic3r/Biz/CGAL/Algorithms/VoronoiOffset.hpp>
+#include <Slic3r/Biz/CGAL/Algorithms/VoronoiUtilsCgal.hpp>
 
 #include <numeric>
+#include <random>
 
-// #define VORONOI_DEBUG_OUT
+//#define VORONOI_DEBUG_OUT
 
 #ifdef VORONOI_DEBUG_OUT
-#include <libslic3r/VoronoiVisualUtils.hpp>
+#include <libslic3r/Geometry/VoronoiVisualUtils.hpp>
+#include <libslic3r/Utils.hpp>
 #endif
 
 using boost::polygon::voronoi_builder;
 using boost::polygon::voronoi_diagram;
 
 using namespace Slic3r;
+using namespace Slic3r::Biz;
 
-using VD = Geometry::VoronoiDiagram;
+using VD = CGAL::Algorithms::VoronoiDiagram;
+namespace Voronoi = CGAL::Algorithms::Voronoi;
 
 // https://svn.boost.org/trac10/ticket/12067
 // This bug seems to be confirmed.
@@ -61,7 +62,7 @@ TEST_CASE("Voronoi missing edges - points 12067", "[Voronoi]")
 
     // Construction of the Voronoi Diagram.
     VD vd;
-    construct_voronoi(pts.begin(), pts.end(), &vd);
+    vd.construct_voronoi(pts.begin(), pts.end());
 
 #ifdef VORONOI_DEBUG_OUT
     dump_voronoi_to_svg(debug_out_path("voronoi-pts.svg").c_str(),
@@ -187,9 +188,9 @@ TEST_CASE("Voronoi missing edges - Alessandro gapfill 12707", "[Voronoi]")
 
     REQUIRE(intersecting_edges({ poly }).empty());
 
-    Lines lines = to_lines(poly);
+    Lines lines = Algorithms::Polygon::to_lines(poly);
     VD vd;
-    construct_voronoi(lines.begin(), lines.end(), &vd);
+    vd.construct_voronoi(lines.begin(), lines.end());
 
 #ifdef VORONOI_DEBUG_OUT
     dump_voronoi_to_svg(debug_out_path("voronoi-lines.svg").c_str(),
@@ -296,8 +297,8 @@ TEST_CASE("Voronoi weirdness", "[Voronoi]")
 #endif
 
     VD vd;
-    Lines lines = to_lines(poly);
-    construct_voronoi(lines.begin(), lines.end(), &vd);
+    Lines lines = Algorithms::Polygon::to_lines(poly);
+    vd.construct_voronoi(lines.begin(), lines.end());
 
 #ifdef VORONOI_DEBUG_OUT
     dump_voronoi_to_svg(debug_out_path("voronoi-weirdness.svg").c_str(),
@@ -321,7 +322,7 @@ TEST_CASE("Voronoi division by zero 12903", "[Voronoi]")
     }
 
     VD vd;
-    construct_voronoi(pts.begin(), pts.end(), &vd);
+    vd.construct_voronoi(pts.begin(), pts.end());
 
 #ifdef VORONOI_DEBUG_OUT
     // Scale the voronoi vertices and input points, so that the dump_voronoi_to_svg will display them correctly.
@@ -330,7 +331,7 @@ TEST_CASE("Voronoi division by zero 12903", "[Voronoi]")
         const_cast<double&>(pt.y()) = scale_(pt.y());
     }
     for (auto &pt : pts)
-        pt = Point::new_scale(pt.x(), pt.y());
+        pt = scaled(Vec2d{pt.x(}), pt.y());
     dump_voronoi_to_svg(debug_out_path("voronoi-div-by-zero.svg").c_str(), vd, pts, Lines());
 #endif
 }
@@ -339,7 +340,7 @@ TEST_CASE("Voronoi division by zero 12903", "[Voronoi]")
 // Funny sample from a dental industry?
 // Vojtech confirms this test fails and rightly so, because the input data contain self intersections.
 // This test is suppressed.
-TEST_CASE("Voronoi NaN coordinates 12139", "[Voronoi][!hide][!mayfail]")
+TEST_CASE("Voronoi NaN coordinates 12139", "[Voronoi]")
 {
     Lines lines = {
         { {  260500,1564400 }, { 261040,1562960 } },
@@ -1318,7 +1319,7 @@ TEST_CASE("Voronoi NaN coordinates 12139", "[Voronoi][!hide][!mayfail]")
 #endif
 
     VD vd;
-    construct_voronoi(lines.begin(), lines.end(), &vd);
+    vd.construct_voronoi(lines.begin(), lines.end());
 
     for (const auto& edge : vd.edges())
         if (edge.is_finite()) {
@@ -1358,8 +1359,8 @@ TEST_CASE("Voronoi offset", "[VoronoiOffset]")
   REQUIRE(area > 0.);
 
   VD vd;
-  Lines lines = to_lines(poly_with_hole);
-  construct_voronoi(lines.begin(), lines.end(), &vd);
+  Lines lines = Algorithms::Polygon::to_lines(poly_with_hole);
+  vd.construct_voronoi(lines.begin(), lines.end());
 
   for (const OffsetTest &ot : {
             OffsetTest { scale_(0.2), 1, 1 },
@@ -1382,7 +1383,7 @@ TEST_CASE("Voronoi offset", "[VoronoiOffset]")
       REQUIRE(offsetted_polygons_out.size() == ot.num_outer);
 #endif
 
-      Polygons offsetted_polygons_in = Slic3r::Voronoi::offset(vd, lines, - ot.distance, scale_(0.005));
+      Polygons offsetted_polygons_in = Voronoi::offset(vd, lines, - ot.distance, scale_(0.005));
 #ifdef VORONOI_DEBUG_OUT
       dump_voronoi_to_svg(debug_out_path("voronoi-offset-in-%lf.svg", ot.distance).c_str(),
           vd, Points(), lines, offsetted_polygons_in);
@@ -1424,8 +1425,8 @@ TEST_CASE("Voronoi offset 2", "[VoronoiOffset]")
   REQUIRE(area > 0.);
 
   VD vd;
-  Lines lines = to_lines(poly);
-  construct_voronoi(lines.begin(), lines.end(), &vd);
+  Lines lines = Algorithms::Polygon::to_lines(poly);
+  vd.construct_voronoi(lines.begin(), lines.end());
 
   for (const OffsetTest &ot : {
             OffsetTest { scale_(0.2), 2, 2 },
@@ -1438,14 +1439,14 @@ TEST_CASE("Voronoi offset 2", "[VoronoiOffset]")
             OffsetTest { scale_(0.8), 1, 0 }
       }) {
 
-      Polygons offsetted_polygons_out = Slic3r::Voronoi::offset(vd, lines, ot.distance, scale_(0.005));
+      Polygons offsetted_polygons_out = Voronoi::offset(vd, lines, ot.distance, scale_(0.005));
 #ifdef VORONOI_DEBUG_OUT
       dump_voronoi_to_svg(debug_out_path("voronoi-offset2-out-%lf.svg", ot.distance).c_str(),
           vd, Points(), lines, offsetted_polygons_out);
 #endif
       REQUIRE(offsetted_polygons_out.size() == ot.num_outer);
 
-      Polygons offsetted_polygons_in = Slic3r::Voronoi::offset(vd, lines, - ot.distance, scale_(0.005));
+      Polygons offsetted_polygons_in = Voronoi::offset(vd, lines, - ot.distance, scale_(0.005));
 #ifdef VORONOI_DEBUG_OUT
       dump_voronoi_to_svg(debug_out_path("voronoi-offset2-in-%lf.svg", ot.distance).c_str(),
           vd, Points(), lines, offsetted_polygons_in);
@@ -1494,8 +1495,8 @@ TEST_CASE("Voronoi offset 3", "[VoronoiOffset]")
     }
 
   VD vd;
-  Lines lines = to_lines(poly);
-  construct_voronoi(lines.begin(), lines.end(), &vd);  
+  Lines lines = Algorithms::Polygon::to_lines(poly);
+  vd.construct_voronoi(lines.begin(), lines.end());
 
   for (const OffsetTest &ot : {
             OffsetTest { scale_(0.2), 2, 2 },
@@ -1513,14 +1514,14 @@ TEST_CASE("Voronoi offset 3", "[VoronoiOffset]")
             OffsetTest { scale_(1.01), 1, 0 },
       }) {
 
-      Polygons offsetted_polygons_out = Slic3r::Voronoi::offset(vd, lines, ot.distance, scale_(0.005));
+      Polygons offsetted_polygons_out = Voronoi::offset(vd, lines, ot.distance, scale_(0.005));
 #ifdef VORONOI_DEBUG_OUT
       dump_voronoi_to_svg(debug_out_path("voronoi-offset3-out-%lf.svg", ot.distance).c_str(),
           vd, Points(), lines, offsetted_polygons_out);
 #endif
       REQUIRE(offsetted_polygons_out.size() == ot.num_outer);
 
-      Polygons offsetted_polygons_in = Slic3r::Voronoi::offset(vd, lines, - ot.distance, scale_(0.005));
+      Polygons offsetted_polygons_in = Voronoi::offset(vd, lines, - ot.distance, scale_(0.005));
 #ifdef VORONOI_DEBUG_OUT
       dump_voronoi_to_svg(debug_out_path("voronoi-offset3-in-%lf.svg", ot.distance).c_str(),
           vd, Points(), lines, offsetted_polygons_in);
@@ -1745,8 +1746,8 @@ TEST_CASE("Voronoi offset with edge collapse", "[VoronoiOffset4]")
 
 
   VD vd;
-  Lines lines = to_lines(poly);
-  construct_voronoi(lines.begin(), lines.end(), &vd);
+  Lines lines = Algorithms::Polygon::to_lines(poly);
+  vd.construct_voronoi(lines.begin(), lines.end());
 
   for (const OffsetTest &ot : {
             OffsetTest { scale_(0.2), 2, 2 },
@@ -1763,14 +1764,14 @@ TEST_CASE("Voronoi offset with edge collapse", "[VoronoiOffset4]")
             OffsetTest { scale_(1.01), 1, 2 },
       }) {
 
-      Polygons offsetted_polygons_out = Slic3r::Voronoi::offset(vd, lines, ot.distance, scale_(0.005));
+      Polygons offsetted_polygons_out = Voronoi::offset(vd, lines, ot.distance, scale_(0.005));
 #ifdef VORONOI_DEBUG_OUT
       dump_voronoi_to_svg(debug_out_path("voronoi-offset3-out-%lf.svg", ot.distance).c_str(),
           vd, Points(), lines, offsetted_polygons_out);
 #endif
       REQUIRE(offsetted_polygons_out.size() == ot.num_outer);
 
-      Polygons offsetted_polygons_in = Slic3r::Voronoi::offset(vd, lines, - ot.distance, scale_(0.005));
+      Polygons offsetted_polygons_in = Voronoi::offset(vd, lines, - ot.distance, scale_(0.005));
 #ifdef VORONOI_DEBUG_OUT
       dump_voronoi_to_svg(debug_out_path("voronoi-offset3-in-%lf.svg", ot.distance).c_str(),
           vd, Points(), lines, offsetted_polygons_in);
@@ -1856,8 +1857,8 @@ TEST_CASE("Voronoi offset 5", "[VoronoiOffset5]")
     REQUIRE(area > 0.);
 
     VD vd;
-    Lines lines = to_lines(poly);
-    construct_voronoi(lines.begin(), lines.end(), &vd);
+    Lines lines = Algorithms::Polygon::to_lines(poly);
+    vd.construct_voronoi(lines.begin(), lines.end());
 
     for (const OffsetTest &ot : {
             OffsetTest { scale_(2.8), 1, 1 },
@@ -1865,14 +1866,14 @@ TEST_CASE("Voronoi offset 5", "[VoronoiOffset5]")
             OffsetTest { scale_(3.0), 1, 1 },
     }) {
 
-        Polygons offsetted_polygons_out = Slic3r::Voronoi::offset(vd, lines, ot.distance, scale_(0.005));
+        Polygons offsetted_polygons_out = Voronoi::offset(vd, lines, ot.distance, scale_(0.005));
 #ifdef VORONOI_DEBUG_OUT
         dump_voronoi_to_svg(debug_out_path("voronoi-offset5-out-%lf.svg", ot.distance).c_str(),
             vd, Points(), lines, offsetted_polygons_out);
 #endif
         REQUIRE(offsetted_polygons_out.size() == ot.num_outer);
 
-        Polygons offsetted_polygons_in = Slic3r::Voronoi::offset(vd, lines, - ot.distance, scale_(0.005));
+        Polygons offsetted_polygons_in = Voronoi::offset(vd, lines, - ot.distance, scale_(0.005));
 #ifdef VORONOI_DEBUG_OUT
         dump_voronoi_to_svg(debug_out_path("voronoi-offset5-in-%lf.svg", ot.distance).c_str(),
             vd, Points(), lines, offsetted_polygons_in);
@@ -1914,31 +1915,13 @@ TEST_CASE("Voronoi skeleton", "[VoronoiSkeleton]")
     REQUIRE(area > 0.);
 
     VD vd;
-    Lines lines = to_lines(poly);
-    construct_voronoi(lines.begin(), lines.end(), &vd);
-    Slic3r::Voronoi::annotate_inside_outside(vd, lines);
-    Slic3r::Voronoi::annotate_inside_outside(vd, lines);
+    Lines lines = Algorithms::Polygon::to_lines(poly);
+    vd.construct_voronoi(lines.begin(), lines.end());
+    Voronoi::annotate_inside_outside(vd, lines);
     static constexpr double threshold_alpha = M_PI / 12.; // 30 degrees
-    std::vector<Vec2d> skeleton_edges = Slic3r::Voronoi::skeleton_edges_rough(vd, lines, threshold_alpha);
+    std::vector<Vec2d> skeleton_edges = Voronoi::skeleton_edges_rough(vd, lines, threshold_alpha);
 
     REQUIRE(! skeleton_edges.empty());
-}
-
-// Simple detection with complexity N^2 if there is any point in the input polygons that doesn't have Voronoi vertex.
-[[maybe_unused]] static bool has_missing_voronoi_vertices(const Polygons &polygons, const VD &vd)
-{
-    auto are_equal = [](const VD::vertex_type v, const Point &p) { return (Vec2d(v.x(), v.y()) - p.cast<double>()).norm() <= SCALED_EPSILON; };
-
-    Points            poly_points = to_points(polygons);
-    std::vector<bool> found_vertices(poly_points.size());
-    for (const Point &point : poly_points)
-        for (const auto &vertex : vd.vertices())
-            if (are_equal(vertex, point)) {
-                found_vertices[&point - &poly_points.front()] = true;
-                break;
-            }
-
-    return std::find(found_vertices.begin(), found_vertices.end(), false) != found_vertices.end();
 }
 
 // This case is composed of one square polygon, and one of the edges is divided into two parts by a point that lies on this edge.
@@ -1955,23 +1938,20 @@ TEST_CASE("Voronoi missing vertex 1", "[VoronoiMissingVertex1]")
         {-25000000,  25000000},
         {-25000000, -25000000},
         {-12412500, -25000000},
-//        {- 1650000, -25000000},
         { 25000000, -25000000}
     };
-
-//    poly.rotate(PI / 6);
 
     REQUIRE(poly.area() > 0.);
     REQUIRE(intersecting_edges({poly}).empty());
 
     VD    vd;
-    Lines lines = to_lines(poly);
-    construct_voronoi(lines.begin(), lines.end(), &vd);
+    Lines lines = Algorithms::Polygon::to_lines(poly);
+    vd.construct_voronoi(lines.begin(), lines.end());
 #ifdef VORONOI_DEBUG_OUT
     dump_voronoi_to_svg(debug_out_path("voronoi-missing-vertex1-out.svg").c_str(), vd, Points(), lines);
 #endif
 
-//    REQUIRE(!has_missing_voronoi_vertices({poly}, vd));
+    REQUIRE(vd.is_valid());
 }
 
 // This case is composed of two square polygons (contour and hole), and again one of the edges is divided into two parts by a
@@ -1998,20 +1978,18 @@ TEST_CASE("Voronoi missing vertex 2", "[VoronoiMissingVertex2]")
         }
     };
 
-//    polygons_rotate(poly, PI / 6);
-
     double area = std::accumulate(poly.begin(), poly.end(), 0., [](double a, auto &poly) { return a + poly.area(); });
     REQUIRE(area > 0.);
     REQUIRE(intersecting_edges(poly).empty());
 
     VD    vd;
-    Lines lines = to_lines(poly);
-    construct_voronoi(lines.begin(), lines.end(), &vd);
+    Lines lines = Algorithms::Polygon::to_lines(poly);
+    vd.construct_voronoi(lines.begin(), lines.end());
 #ifdef VORONOI_DEBUG_OUT
     dump_voronoi_to_svg(debug_out_path("voronoi-missing-vertex2-out.svg").c_str(), vd, Points(), lines);
 #endif
 
-//    REQUIRE(!has_missing_voronoi_vertices(poly, vd));
+    REQUIRE(vd.is_valid());
 }
 
 // This case is composed of two polygons, and again one of the edges is divided into two parts by a point that lies on this edge,
@@ -2042,17 +2020,14 @@ TEST_CASE("Voronoi missing vertex 3", "[VoronoiMissingVertex3]")
     REQUIRE(area > 0.);
     REQUIRE(intersecting_edges(poly).empty());
 
-    //    polygons_rotate(poly, PI/180);
-    //    polygons_rotate(poly, PI/6);
-
     VD vd;
-    Lines lines = to_lines(poly);
-    construct_voronoi(lines.begin(), lines.end(), &vd);
+    Lines lines = Algorithms::Polygon::to_lines(poly);
+    vd.construct_voronoi(lines.begin(), lines.end());
 #ifdef VORONOI_DEBUG_OUT
     dump_voronoi_to_svg(debug_out_path("voronoi-missing-vertex3-out.svg").c_str(), vd, Points(), lines);
 #endif
 
-//    REQUIRE(!has_missing_voronoi_vertices(poly, vd));
+    REQUIRE(vd.is_valid());
 }
 
 TEST_CASE("Voronoi missing vertex 4", "[VoronoiMissingVertex4]")
@@ -2087,16 +2062,19 @@ TEST_CASE("Voronoi missing vertex 4", "[VoronoiMissingVertex4]")
         Point(-20000000, -18900000),
     };
 
-    Geometry::VoronoiDiagram vd_1;
-    Geometry::VoronoiDiagram vd_2;
-    Lines                    lines_1 = to_lines(polygon_1);
-    Lines                    lines_2 = to_lines(polygon_2);
-    construct_voronoi(lines_1.begin(), lines_1.end(), &vd_1);
-    construct_voronoi(lines_2.begin(), lines_2.end(), &vd_2);
+    VD vd_1;
+    VD vd_2;
+    Lines                    lines_1 = Algorithms::Polygon::to_lines(polygon_1);
+    Lines                    lines_2 = Algorithms::Polygon::to_lines(polygon_2);
+    vd_1.construct_voronoi(lines_1.begin(), lines_1.end());
+    vd_2.construct_voronoi(lines_2.begin(), lines_2.end());
 #ifdef VORONOI_DEBUG_OUT
     dump_voronoi_to_svg(debug_out_path("voronoi-missing-vertex4-1-out.svg").c_str(), vd_1, Points(), lines_1);
     dump_voronoi_to_svg(debug_out_path("voronoi-missing-vertex4-2-out.svg").c_str(), vd_2, Points(), lines_2);
 #endif
+
+    REQUIRE(vd_1.is_valid());
+    REQUIRE(vd_2.is_valid());
 }
 
 // In this case, the Voronoi vertex (146873, -146873) is included twice.
@@ -2117,28 +2095,17 @@ TEST_CASE("Duplicate Voronoi vertices", "[Voronoi]")
         { 25000000,  10790627},
     };
 
-//    poly.rotate(PI / 6);
-
     REQUIRE(poly.area() > 0.);
     REQUIRE(intersecting_edges({poly}).empty());
 
     VD    vd;
-    Lines lines = to_lines(poly);
-    construct_voronoi(lines.begin(), lines.end(), &vd);
+    Lines lines = Algorithms::Polygon::to_lines(poly);
+    vd.construct_voronoi(lines.begin(), lines.end());
 #ifdef VORONOI_DEBUG_OUT
     dump_voronoi_to_svg(debug_out_path("voronoi-duplicate-vertices-out.svg").c_str(), vd, Points(), lines);
 #endif
 
-    [[maybe_unused]] auto has_duplicate_vertices = [](const VD &vd) -> bool {
-        std::vector<Vec2d> vertices;
-        for (const auto &vertex : vd.vertices())
-            vertices.emplace_back(Vec2d(vertex.x(), vertex.y()));
-
-        std::sort(vertices.begin(), vertices.end(), [](const Vec2d &l, const Vec2d &r) { return l.x() < r.x() || (l.x() == r.x() && l.y() < r.y()); });
-        return std::unique(vertices.begin(), vertices.end()) != vertices.end();
-    };
-
-//    REQUIRE(!has_duplicate_vertices(vd));
+    REQUIRE(vd.is_valid());
 }
 
 // In this case, there are three very close Voronoi vertices like in the previous test case after rotation. There is also one
@@ -2157,48 +2124,450 @@ TEST_CASE("Intersecting Voronoi edges", "[Voronoi]")
         { 25000000, -  146873},
     };
 
-//    poly.rotate(PI / 6);
+    REQUIRE(poly.area() > 0.);
+    REQUIRE(intersecting_edges({poly}).empty());
+
+    VD    vd;
+    Lines lines = Algorithms::Polygon::to_lines(poly);
+    vd.construct_voronoi(lines.begin(), lines.end());
+#ifdef VORONOI_DEBUG_OUT
+    dump_voronoi_to_svg(debug_out_path("voronoi-intersecting-edges-out.svg").c_str(), vd, Points(), lines);
+#endif
+
+    REQUIRE(vd.is_valid());
+}
+
+// In this case resulting Voronoi diagram is not planar. This case was distilled from GH issue #8474.
+// Also, in GH issue #8514, a non-planar Voronoi diagram is generated for several polygons.
+// Rotating the input polygon will solve this issue.
+TEST_CASE("Non-planar voronoi diagram", "[VoronoiNonPlanar]")
+{
+    Polygon poly {
+        { 5500000, -42000000},
+        { 8000000, -17000000},
+        { 8000000,  40000000},
+        { 7500000,  40000000},
+        { 7500000, -18000000},
+        { 6000001, -18000000},
+        { 6000000,  40000000},
+        { 5500000,  40000000},
+    };
 
     REQUIRE(poly.area() > 0.);
     REQUIRE(intersecting_edges({poly}).empty());
 
     VD    vd;
-    Lines lines = to_lines(poly);
-    construct_voronoi(lines.begin(), lines.end(), &vd);
+    Lines lines = Algorithms::Polygon::to_lines(poly);
+    vd.construct_voronoi(lines.begin(), lines.end());
 #ifdef VORONOI_DEBUG_OUT
-    dump_voronoi_to_svg(debug_out_path("voronoi-intersecting-edges-out.svg").c_str(), vd, Points(), lines);
+    dump_voronoi_to_svg(debug_out_path("voronoi-non-planar-out.svg").c_str(), vd, Points(), lines);
 #endif
 
-    [[maybe_unused]] auto has_intersecting_edges = [](const Polygon &poly, const VD &vd) -> bool {
-        BoundingBox  bbox         = get_extents(poly);
-        const double bbox_dim_max = double(std::max(bbox.size().x(), bbox.size().y()));
+    REQUIRE(CGAL::Algorithms::VoronoiUtilsCgal::is_voronoi_diagram_planar_intersection(vd));
+    REQUIRE(vd.get_state() == VD::State::REPAIR_SUCCESSFUL);
+}
 
-        std::vector<Voronoi::Internal::segment_type> segments;
-        for (const Line &line : to_lines(poly))
-            segments.emplace_back(Voronoi::Internal::point_type(double(line.a.x()), double(line.a.y())),
-                                  Voronoi::Internal::point_type(double(line.b.x()), double(line.b.y())));
-
-        Lines edges;
-        for (const auto &edge : vd.edges())
-            if (edge.cell()->source_index() < edge.twin()->cell()->source_index()) {
-                if (edge.is_finite()) {
-                    edges.emplace_back(Point(coord_t(edge.vertex0()->x()), coord_t(edge.vertex0()->y())),
-                                       Point(coord_t(edge.vertex1()->x()), coord_t(edge.vertex1()->y())));
-                } else if (edge.is_infinite()) {
-                    std::vector<Voronoi::Internal::point_type> samples;
-                    Voronoi::Internal::clip_infinite_edge(poly.points, segments, edge, bbox_dim_max, &samples);
-                    if (!samples.empty())
-                        edges.emplace_back(Point(coord_t(samples[0].x()), coord_t(samples[0].y())), Point(coord_t(samples[1].x()), coord_t(samples[1].y())));
-                }
-            }
-
-        Point intersect_point;
-        for (auto first_it = edges.begin(); first_it != edges.end(); ++first_it)
-            for (auto second_it = first_it + 1; second_it != edges.end(); ++second_it)
-                if (first_it->intersection(*second_it, &intersect_point) && first_it->a != intersect_point && first_it->b != intersect_point)
-                    return true;
-        return false;
+// This case is extracted from SPE-1729, where several ExPolygon with very thin lines
+// and holes formed by very close (1-5nm) vertices that are on the edge of our resolution.
+// Those thin lines and holes are both unprintable and cause the Voronoi diagram to be invalid.
+TEST_CASE("Invalid Voronoi diagram - Thin lines - SPE-1729", "[InvalidVoronoiDiagramThinLinesSPE1729]")
+{
+    Polygon contour = {
+        {32247689, -2405501},
+        {32247733, -2308514},
+        {32247692, -2405496},
+        {50484384,   332941},
+        {50374839,  1052546},
+        {32938040, -1637993},
+        {32938024, -1673788},
+        {32942107,  7220481},
+        {32252205,  7447599},
+        {32252476,  8037808},
+        {32555965,  8277599},
+        {17729260,  8904718},
+        {17729236,  8853233},
+        {17729259,  8904722},
+        {17039259,  8935481},
+        {17033440, -3880421},
+        {17204385, -3852156},
+        {17723645, -3441873},
+        {17723762, -3187210},
+        {17728957,  8240730},
+        {17728945,  8213866},
+        {31716233,  7614090},
+        {20801623, -1009882},
+        {21253963, -1580792},
+        {32252082,  7157187},
+        {32248022, -1673787},
+        {24245653, -2925506},
+        {18449246, -3809095},
+        {18728385, -4449246}
     };
 
-//    REQUIRE(!has_intersecting_edges(poly, vd));
+    Polygon hole = {
+        {32247789, -2181284},
+        {32247870, -2003865},
+        {32247872, -2003866},
+        {32247752, -2267007}
+    };
+
+    Polygons polygons = {contour, hole};
+
+    VD    vd;
+    Lines lines = Algorithms::Polygon::to_lines(polygons);
+    vd.construct_voronoi(lines.begin(), lines.end());
+#ifdef VORONOI_DEBUG_OUT
+    dump_voronoi_to_svg(debug_out_path("invalid-voronoi-diagram-thin-lines.svg").c_str(), vd, Points(), lines);
+#endif
+
+//    REQUIRE(vd.is_valid());
 }
+
+TEST_CASE("Voronoi cell doesn't contain a source point - SPE-2298", "[VoronoiCellSourcePointSPE2298]")
+{
+    Polygon polygon = {
+         { 9854534,  -39739718}, {- 4154002, -34864557}, {-13073118, -31802214},
+         {-21265508, -29026626}, {-31388055, -25645073}, {-32409943, -25279942},
+         {-33418087, -24864987}, {-34400568, -24404312}, {-35354754, -23899358},
+         {-36278795, -23351325}, {-37170015, -22762146}, {-38025776, -22134628},
+         {-38845825, -21468175}, {-39627905, -20764801}, {-40370549, -20026061},
+         {-41072075, -19253859}, {-41731000, -18450032}, {-42345940, -17616466},
+         {-42915530, -16755283}, {-43438684, -15868338}, {-43914245, -14957822},
+         {-44341235, -14025879}, {-44718686, -13074712}, {-45045890, -12106566},
+         {-45322386, -11123499}, {-45547674, -10127656}, {-45721021, - 9121581},
+         {-45842174, - 8107658}, {-45910990, - 7088089}, {-45927405, - 6065217},
+         {-45891432, - 5041288}, {-45803222, - 4018728}, {-45663042, - 2999801},
+         {-45471245, - 1986784}, {-45230690, -  991761}, {-38655400,  23513180},
+         {-38366034,  24494742}, {-38025334,  25467666}, {-37636844,  26420074},
+         {-37200678,  27349843}, {-36718169,  28254419}, {-36191104,  29131704},
+         {-35620587,  29979748}, {-35007621,  30796895}, {-34353751,  31580950},
+         {-33660293,  32330182}, {-32928806,  33042775}, {-32160862,  33717057},
+         {-31358104,  34351432}, {-30522331,  34944323}, {-29655434,  35494277},
+         {-28759338,  35999922}, {-27835963,  36460011}, {-26921721,  36858494},
+         {-25914008,  37239556}, {-24919466,  37557049}, {-24204878,  37746930},
+         {-22880526,  38041931}, {-21833362,  38209050}, {-21449204,  38252031},
+         {-20775657,  38324377}, {-19711119,  38387480}, {-18638667,  38398812},
+         {-17762260,  38366962}, {-16480321,  38266321}, {-15396213,  38120856},
+         {-14327987,  37925343}, {- 5801522,  36175494}, {  7791637,  33457589},
+         { 15887399,  31878986}, { 28428609,  29478881}, { 28438392,  29512722},
+         { 27850323,  29743358}, { 27058729,  29970066}, { 14135560,  32452875},
+         {  6101685,  34019760}, {- 5352362,  36305237}, {-14423391,  38160442},
+         {-15528705,  38361745}, {-16625379,  38507834}, {-17721787,  38600631},
+         {-18812787,  38641330}, {-19563804,  38633844}, {-20975692,  38563412},
+         {-22036069,  38446419}, {-23087710,  38277136}, {-24123993,  38056689},
+         {-25141240,  37786307}, {-26138324,  37466465}, {-26851801,  37197652},
+         {-28067514,  36680229}, {-28988984,  36219404}, {-29886302,  35711371},
+         {-30754551,  35158840}, {-31124518,  34896643}, {-31589528,  34564743},
+         {-32392776,  33928220}, {-33161225,  33251721}, {-33454722,  32966117},
+         {-33891684,  32538320}, {-34585318,  31787066}, {-35239508,  31000793},
+         {-35527715,  30616853}, {-35851756,  30182731}, {-36422833,  29331982},
+         {-36950377,  28452000}, {-37265788,  27860633}, {-37432874,  27545549},
+         {-37870512,  26612217}, {-38261423,  25655915}, {-38581885,  24744387},
+         {-38902507,  23671594}, {-45523689, - 1006672}, {-45770290, - 2026713},
+         {-45963584, - 3043930}, {-46104330, - 4066310}, {-46192377, - 5092635},
+         {-46228310, - 6120019}, {-46211987, - 7145807}, {-46143426, - 8167812},
+         {-46022719, - 9183674}, {-45850055, -10191399}, {-45625772, -11188531},
+         {-45350245, -12172975}, {-45023965, -13142600}, {-44647538, -14095222},
+         {-44221691, -15028602}, {-43747176, -15940794}, {-43224933, -16829570},
+         {-42655872, -17693052}, {-42041183, -18529065}, {-41381752, -19335983},
+         {-40677899, -20112975}, {-39932077, -20856972}, {-39145730, -21566171},
+         {-38320552, -22238686}, {-37458030, -22872953}, {-36560036, -23467217},
+         {-35627745, -24020614}, {-34662272, -24532977}, {-33667551, -25000722},
+         {-32645434, -25422669}, {-31588226, -25801077}, {-24380013, -28208306},
+         {-24380013, -28208306}, {-13354262, -31942517}, {-13354261, -31942515},
+         {-2032305,  -35842454}, {  8025116, -39348505}, {  8820397, -39587703},
+         { 9636283,  -39751794}, {  9847092, -39773278}};
+
+    VD    vd;
+    Lines lines = Algorithms::Polygon::to_lines(polygon);
+    vd.construct_voronoi(lines.begin(), lines.end());
+#ifdef VORONOI_DEBUG_OUT
+//    dump_voronoi_to_svg(debug_out_path("voronoi-cell-source-point-spe2298.svg").c_str(), vd, Points(), lines);
+#endif
+
+    REQUIRE(vd.is_valid());
+}
+
+// This case is extracted from GH issue #14421, where Arachne produced unpaired edges in the skeletal trapezoidation graph.
+// The Voronoi diagram contains crossing finite edges, although the edges are correctly ordered around every vertex.
+TEST_CASE("Voronoi diagram with crossing edges - GH14421", "[VoronoiCrossingEdges]")
+{
+    Polygons polygons{
+        Polygon{
+            {89969957, 65969957},
+            {-89969955, 65969957},
+            {-89969955, -65969955},
+            {89969957, -65969955},
+        },
+        Polygon{
+            {-75530043, -42030043},
+            {-75530043, 50030045},
+            {-64469955, 50030045},
+            {-64469955, 15030045},
+            {-15469955, 15030045},
+            {-15469955, -2191375},
+            {-23308654, -10030043},
+            {-39469955, -10030043},
+            {-39469955, -42030043},
+        },
+        Polygon{
+            {-15530043, -62030043}, {-15530043, -52030043}, {-16280043, -52030043},
+            {-16280043, -9987554},  {-10530043, -4237556},  {-10530043, 19969957},
+            {-59530044, 19969957},  {-59530044, 50030045},  {58530045, 50030045},
+            {58530045, 12530045},   {72530045, 12530045},   {72530045, 3530045},
+            {85530045, 3530045},    {85530045, 1530045},    {86530045, 1530045},
+            {86530045, -2030043},   {79530045, -2030044},   {79530045, -15030043},
+            {29469957, -15030043},  {29469957, -7469955},   {70469957, -7469955},
+            {70469957, -30043},     {52530045, -30043},     {52530045, -2030043},
+            {30469957, -2030043},   {30469957, 469957},     {23469957, 469957},
+            {23469957, 3530045},    {31469957, 3530045},    {31469957, 39969957},
+            {10530045, 39969957},   {10530045, -4237557},   {16280045, -9987553},
+            {16280045, -52030043},  {15530045, -52030043},  {15530045, -62030043},
+        },
+        Polygon{
+            {39469957, -42030043},
+            {39469957, -19969955},
+            {75530045, -19969955},
+            {75530045, -42030043},
+        },
+    };
+
+    REQUIRE(intersecting_edges(polygons).empty());
+
+    VD vd;
+    Lines lines = Algorithms::Polygon::to_lines(polygons);
+    vd.construct_voronoi(lines.begin(), lines.end());
+
+    REQUIRE(CGAL::Algorithms::VoronoiUtilsCgal::is_voronoi_diagram_planar_intersection(vd));
+    REQUIRE(vd.get_state() == VD::State::REPAIR_SUCCESSFUL);
+}
+
+// This case is extracted from GH issue #8446, where Arachne generated perimeters in places where they shouldn't be.
+// The Voronoi diagram contains crossing edges, and some of them also intersect input segments.
+TEST_CASE("Voronoi diagram with crossing edges - GH8446", "[VoronoiCrossingEdgesGH8446]")
+{
+    Polygons polygons{
+        Polygon{
+            {28641817, -31810029},  {16783179, -15488019},  {18098941, -13928796},
+            {19266221, -12259975},  {19828087, -11332706},  {20954186, -9056293},
+            {21187496, -8524843},   {22151917, -5556671},   {22236592, -5206546},
+            {22702465, -2486270},   {22792930, -1405888},   {22829495, 630357},
+            {22681513, 2665168},    {41869187, 8899620},    {39103950, 17410146},
+            {19916268, 11175694},   {18839928, 12908925},   {17750190, 14361887},
+            {16905209, 15355690},   {15088243, 17130081},   {14654922, 17516166},
+            {12130015, 19350631},   {11823235, 19539328},   {9380034, 20823027},
+            {8380476, 21242930},    {6455198, 21906927},    {4474249, 22394979},
+            {4474249, 42570094},    {-4474247, 42570094},   {-4474247, 22394979},
+            {-6455200, 21906925},   {-8380470, 21242930},   {-9380039, 20823023},
+            {-11629203, 19643225},  {-12130262, 19350447},  {-14655143, 17516010},
+            {-14929445, 17282524},  {-16905267, 15355630},  {-17613525, 14534713},
+            {-18839951, 12908885},  {-19916267, 11175694},  {-39103942, 17410146},
+            {-41869183, 8899620},   {-22681506, 2665168},   {-22829491, 630352},
+            {-22792925, -1405887},  {-22702459, -2486280},  {-22236586, -5206556},
+            {-22151911, -5556674},  {-21187404, -8525116},  {-21050103, -8858162},
+            {-19828076, -11332723}, {-19266218, -12259973}, {-18098937, -13928796},
+            {-16783179, -15488019}, {-28641812, -31810029}, {-21402329, -37069822},
+            {-9543694, -20747808},  {-7654198, -21517345},  {-5706315, -22111809},
+            {-4650842, -22359626},  {-1919753, -22757162},  {-1560608, -22784828},
+            {1560608, -22784828},   {1919765, -22757162},   {4650848, -22359625},
+            {5706326, -22111807},   {7654210, -21517342},   {9543696, -20747809},
+            {21402331, -37069822},
+        },
+    };
+
+    REQUIRE(intersecting_edges(polygons).empty());
+
+    VD vd;
+    Lines lines = Algorithms::Polygon::to_lines(polygons);
+    vd.construct_voronoi(lines.begin(), lines.end());
+
+    REQUIRE(CGAL::Algorithms::VoronoiUtilsCgal::is_voronoi_diagram_planar_intersection(vd));
+    REQUIRE(vd.get_state() == VD::State::REPAIR_SUCCESSFUL);
+}
+
+// This case is extracted from GH issue #8474, where Arachne crashed with 0.07 mm layer height.
+// The Voronoi diagram contains crossing edges, and some of them also intersect input segments.
+TEST_CASE("Voronoi diagram with crossing edges - GH8474", "[VoronoiCrossingEdgesGH8474]")
+{
+    Polygons polygons{
+        Polygon{
+            {1066215, -44243695},  {1802005, -44124113},  {2862508, -43787707},
+            {3428013, -43527222},  {3869284, -43291365},  {4695417, -42739341},
+            {5442429, -42084241},  {6097558, -41337213},  {6649559, -40511090},
+            {7088984, -39620000},  {7495872, -38474045},  {7655723, -37938452},
+            {7784578, -37394571},  {7882000, -36844742},  {7973831, -35927369},
+            {8462214, -24772123},  {8694932, -18385573},  {8878360, -11999047},
+            {9017443, -5612701},   {9153746, 3965256},    {9228093, 16730454},
+            {9205953, 33290819},   {9093724, 34670655},   {9000786, 35378042},
+            {8881067, 36089041},   {8730679, 36803373},   {8573923, 37418469},
+            {8388580, 38034815},   {8061123, 38921583},   {8040524, 38802730},
+            {7322370, 38802730},   {7322370, -28197268},  {6203664, -28197268},
+            {6203663, 38802730},   {5485509, 38802730},   {5485509, 42579579},
+            {4727318, 43089638},   {4223642, 43377799},   {3588583, 43673178},
+            {2419958, 44050140},   {1881283, 44162801},   {1063085, 44270015},
+            {224688, 44304654},    {-618618, 44264458},   {-1453353, 44146647},
+            {-1194228, 41654744},  {-4466601, 41314460},  {-4619668, 42786380},
+            {-5337824, 42202007},  {-5813151, 41734909},  {-6246155, 41241499},
+            {-6636038, 40728801},  {-6985600, 40202835},  {-7298661, 39666461},
+            {-7706602, 38848161},  {-7936456, 38313046},  {-7915914, 38188380},
+            {-7821955, 38086592},  {-7036072, 37676763},  {-6461027, 37266185},
+            {-6018520, 36854126},  {-5495552, 36206269},  {-5085300, 35481794},
+            {-4780392, 34623023},  {-4643463, 33882138},  {-4616541, 33466513},
+            {-3954551, 5544990},   {-4039577, 5293463},   {-4200537, 5174979},
+            {-9008461, 3294815},   {-9176964, 3183229},   {-9237971, 3059710},
+            {-9082259, -4586307},  {-8968652, -8755339},  {-8677510, -17562829},
+            {-8009102, -34578880}, {-8005188, -35217570}, {-7975522, -35839494},
+            {-7918603, -36468616}, {-7773768, -37425940}, {-7569063, -38299398},
+            {-7397222, -38853180}, {-7027750, -39764707}, {-6797511, -40214997},
+            {-6390642, -40873230}, {-6083098, -41281622}, {-5728282, -41678463},
+            {-4942338, -42419356}, {-4552763, -42739363}, {-3726640, -43291368},
+            {-2835519, -43730812}, {-1894653, -44050201}, {-920137, -44244031},
+            {76023, -44308867},
+        },
+    };
+
+    REQUIRE(intersecting_edges(polygons).empty());
+
+    VD vd;
+    Lines lines = Algorithms::Polygon::to_lines(polygons);
+    vd.construct_voronoi(lines.begin(), lines.end());
+
+    REQUIRE(CGAL::Algorithms::VoronoiUtilsCgal::is_voronoi_diagram_planar_intersection(vd));
+    REQUIRE(vd.get_state() == VD::State::REPAIR_SUCCESSFUL);
+}
+
+// This case is extracted from GH issue #8514, where Arachne crashed with an access violation.
+// The Voronoi diagram contains crossing edges, and some of them also intersect input segments.
+TEST_CASE("Voronoi diagram with crossing edges - GH8514", "[VoronoiCrossingEdgesGH8514]")
+{
+    Polygons polygons{
+        Polygon{
+            {34630144, -25522828},  {35606835, -24739720},  {36555676, -23873934},
+            {37363830, -23041086},  {38178559, -22092841},  {38974001, -21036193},
+            {39575426, -20128293},  {40118292, -19202817},  {40537442, -18401206},
+            {40985165, -17429932},  {41328875, -16573695},  {41676835, -15566392},
+            {41968092, -14549995},  {42203506, -13526072},  {42383738, -12496156},
+            {42502073, -11554761},  {42574743, -10604010},  {42596903, -9911258},
+            {42602375, 13604354},   {41027473, 16202214},   {36820477, 18985797},
+            {31887489, 18985797},   {31300114, 18960792},   {30943100, 18922412},
+            {30943101, 24056051},   {30854642, 24888517},   {30746670, 25287695},
+            {30505536, 25867592},   {30053020, 26563038},   {29478783, 27137969},
+            {28815833, 27575105},   {28139840, 27854161},   {27362208, 28011406},
+            {26968206, 28030981},   {24986641, 28030981},   {24986641, 13024914},
+            {24912679, 12010972},   {24912679, -326487},    {24856645, -1062805},
+            {24691193, -1777818},   {24420524, -2457667},   {24051550, -3087215},
+            {23572872, -3674999},   {23091323, -4115235},   {22555541, -4486380},
+            {21975701, -4781528},   {21106685, -5057980},   {20329421, -5164987},
+            {19334948, -5219548},   {14168686, -5628874},   {13366932, -5674379},
+            {11785971, -5725811},   {-11026098, -5728005},  {-12628610, -5705615},
+            {-14254569, -5624895},  {-15928446, -5500534},  {-18453361, -5290171},
+            {-19226428, -5184194},  {-19981345, -4992635},  {-20709448, -4717815},
+            {-21403577, -4363983},  {-22056273, -3934772},  {-22659625, -3433503},
+            {-23206358, -2865342},  {-23689186, -2236655},  {-23972288, -1787213},
+            {-24222035, -1318127},  {-24436824, -830111},   {-24615011, -325776},
+            {-24755049, 192073},    {-24856021, 720478},    {-24917156, 1256326},
+            {-24937677, 1795426},   {-24937737, 28030924},  {-27080280, 28026163},
+            {-27668621, 27952910},  {-28221869, 27799545},  {-28799144, 27538424},
+            {-29395892, 27137705},  {-29868525, 26676389},  {-30213268, 26228860},
+            {-30422070, 25868088},  {-30663550, 25287409},  {-30837528, 24476411},
+            {-30859885, 24056051},  {-30859885, 18911187},  {-31531281, 18976493},
+            {-31887276, 18985797},  {-36820185, 18985797},  {-39598002, 17064679},
+            {-42602375, 13601934},  {-42602375, -9556366},  {-42574236, -10612964},
+            {-42502820, -11547087}, {-42369595, -12597207}, {-42179167, -13645241},
+            {-41969863, -14543061}, {-41675752, -15569812}, {-41323323, -16588314},
+            {-40987651, -17424103}, {-40534643, -18406840}, {-40127033, -19186835},
+            {-39578071, -20124049}, {-39110651, -20836892}, {-38293796, -21947263},
+            {-37772062, -22580979}, {-37004268, -23423581}, {-36459862, -23966512},
+            {-35607490, -24739165}, {-34666598, -25495396}, {-33992232, -25980458},
+            {33992249, -25980458},
+        },
+    };
+
+    REQUIRE(intersecting_edges(polygons).empty());
+
+    VD vd;
+    Lines lines = Algorithms::Polygon::to_lines(polygons);
+    vd.construct_voronoi(lines.begin(), lines.end());
+
+    REQUIRE(CGAL::Algorithms::VoronoiUtilsCgal::is_voronoi_diagram_planar_intersection(vd));
+    REQUIRE(vd.get_state() == VD::State::REPAIR_SUCCESSFUL);
+}
+
+// */
+
+/*
+//#include <libslic3r/SLA/SupportIslands/LineUtils.hpp>
+TEST_CASE("bad vertex cause overflow of data type precisin when use VD result", "[VoronoiDiagram]")
+{
+    // Points are almost in line
+    Points points = {
+        {-106641371, 61644934},
+        {-56376476, 32588892},
+        {0, 0}
+    };
+
+    //auto perp_distance = sla::LineUtils::perp_distance;
+    auto perp_distance = [](const Linef &line, Vec2d p) {
+        Vec2d v  = line.b - line.a; // direction
+        Vec2d va = p - line.a;
+        return std::abs(cross2(v, va)) / v.norm();
+    };
+
+    using VD      = Slic3r::Geometry::VoronoiDiagram;
+    VD vd;
+    vd.construct_voronoi(points.begin(), points.end());
+
+    // edge between source index 0 and 1 has bad vertex
+    size_t bad_index0 = 0;
+    size_t bad_index1 = 1;
+    for (auto &edge : vd.edges()) {
+        size_t i1 = edge.cell()->source_index();
+        size_t i2 = edge.twin()->cell()->source_index();
+        if ((i1 == bad_index0 && i2 == bad_index1) ||
+            (i1 == bad_index1 && i2 == bad_index0)) {
+            Vec2d p1 = points[bad_index0].cast<double>();
+            Vec2d p2 = points[bad_index1].cast<double>();
+            Vec2d middle = (p1 + p2) / 2;
+            // direction for edge is perpendicular point connection
+            Vec2d direction(p2.y() - p1.y(), p1.x() - p2.x());
+            const VD::vertex_type *vrtx = (edge.vertex0() == nullptr) ?
+                                                edge.vertex1() :
+                                                edge.vertex0();
+            if (vrtx == nullptr) continue;
+            Vec2d vertex(vrtx->x(), vrtx->y());
+
+            double point_distance = (p1 - p2).norm();
+            [[maybe_unused]] double half_point_distance = point_distance / 2;
+
+            Linef line_from_middle(middle, middle + direction); // line between source points
+            double distance_vertex = perp_distance(line_from_middle, vertex);
+            [[maybe_unused]] double distance_p1 = perp_distance(line_from_middle, p1);
+            [[maybe_unused]] double distance_p2 = perp_distance(line_from_middle, p2);
+
+            Linef line_from_vertex(vertex, vertex + direction);
+            [[maybe_unused]] double distance_middle = perp_distance(line_from_vertex, middle);
+            [[maybe_unused]] double distance_p1_ = perp_distance(line_from_vertex, p1);
+            [[maybe_unused]] double distance_p2_ = perp_distance(line_from_vertex, p2);
+
+            double maximal_distance = 9e6;
+            Vec2d  vertex_direction = (vertex - middle);
+            Vec2d  vertex_dir_abs(fabs(vertex_direction.x()),
+                                 fabs(vertex_direction.y()));
+            double divider = (vertex_dir_abs.x() > vertex_dir_abs.y()) ?
+                                 vertex_dir_abs.x() / maximal_distance :
+                                 vertex_dir_abs.y() / maximal_distance;
+            Vec2d  vertex_dir_short = vertex_direction / divider;
+            Vec2d start_point      = middle + vertex_dir_short;
+            Linef  line_short(start_point, start_point + direction);
+            double distance_short_vertex  = perp_distance(line_short, vertex);
+            double distance_short_middle = perp_distance(line_short, middle);
+            [[maybe_unused]] double distance_p1_short = perp_distance(line_short, p1);
+            [[maybe_unused]] double distance_p2_short = perp_distance(line_short, p2);
+
+            CHECK(distance_vertex < 10);
+            //CHECK(distance_middle < 10); // This is bad
+            CHECK(distance_short_vertex < 10);
+            CHECK(distance_short_middle < 10);
+        }
+    }
+}*/
